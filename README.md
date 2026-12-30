@@ -271,10 +271,9 @@ The setup script copies FMOD files to your app:
 - `android/app/src/main/jniLibs/*/libfmodstudio.so` - native libraries  
 - `android/app/libs/fmod/fmod.jar` - Java classes
 
-Supported architectures:
-- `arm64-v8a` (modern 64-bit devices)
-- `armeabi-v7a` (older 32-bit devices)  
-- `x86` & `x86_64` (emulators)
+The Android plugin builds for `arm64-v8a` and `x86_64`. Package the matching FMOD libraries for each of these architectures that your app targets.
+
+Starting with 0.1.1, the plugin opens the audio stream and processes FMOD calls on a dedicated worker. Await `initialize()` before loading banks. To let players interact while Android connects to the audio service, render your first screen independently of that future. A failed initialization returns `false` from `FmodService.initialize()`.
 
 The plugin uses CMake to build the native JNI wrapper that bridges Kotlin to FMOD's C++ API. At build time, gradle copies the FMOD files from your app to the plugin.
 

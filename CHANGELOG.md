@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1]
+
+### Fixed
+- Android opens the audio stream on a background thread so a slow audio service cannot block the Android UI thread during initialization.
+- Bank loading, playback, periodic updates and shutdown share the same worker. Repeated initialization reuses the native system, and the last client releases it.
+- Missing Android native libraries now fail the initialization request without crashing plugin registration.
+
 ## [0.1.0] - 2025-11-16
 
 ### Added

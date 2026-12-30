@@ -1,31 +1,96 @@
 package com.midnightlaunchgames.fmod_flutter
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.NonNull
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /** FmodFlutterPlugin */
 class FmodFlutterPlugin: FlutterPlugin, MethodCallHandler {
   private lateinit var channel: MethodChannel
   private lateinit var context: Context
-  private lateinit var fmodManager: FmodManager
+  // The JNI library owns one process-wide system and event map. Serialize the
+  // entire lifecycle, including updates and teardown, even across engine restarts.
+  private companion object {
+    val audio = ScheduledThreadPoolExecutor(1) { task ->
+      Thread(task, "FMOD Flutter")
+    }.apply {
+      removeOnCancelPolicy = true
+      setKeepAliveTime(30, TimeUnit.SECONDS)
+      allowCoreThreadTimeOut(true)
+    }
+    var system: FmodManager? = null
+    var clients = 0
+  }
+
+  // Accessed only by the audio worker.
+  private var initialized = false
 
   override fun onAttachedToEngine(@NonNull flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
     context = flutterPluginBinding.applicationContext
     channel = MethodChannel(flutterPluginBinding.binaryMessenger, "fmod_flutter")
     channel.setMethodCallHandler(this)
-    fmodManager = FmodManager(context)
   }
 
   override fun onMethodCall(@NonNull call: MethodCall, @NonNull result: Result) {
-    when (call.method) {
-      "initialize" -> {
-        result.success(fmodManager.initialize())
+    // Opening an Android audio stream may block on a system service. Flutter
+    // allows a MethodChannel.Result to be completed on the worker thread.
+    audio.execute {
+      try {
+        handleCall(call, result)
+      } catch (e: LinkageError) {
+        Log.e("FmodFlutterPlugin", "Unable to load FMOD", e)
+        result.error("FMOD_UNAVAILABLE", e.message, null)
+      } catch (e: Exception) {
+        Log.e("FmodFlutterPlugin", "FMOD call failed: ${call.method}", e)
+        result.error("FMOD_ERROR", e.message, null)
       }
+    }
+  }
+
+  private fun initialize(): Boolean {
+    if (initialized) return true
+    if (system == null) {
+      val manager = FmodManager(context, audio)
+      if (!manager.initialize()) {
+        manager.release()
+        return false
+      }
+      system = manager
+    }
+    clients++
+    initialized = true
+    return true
+  }
+
+  private fun release() {
+    if (!initialized) return
+    initialized = false
+    if (--clients == 0) {
+      system?.release()
+      system = null
+    }
+  }
+
+  private fun handleCall(call: MethodCall, result: Result) {
+    when (call.method) {
+      "initialize" -> return result.success(initialize())
+      "release" -> {
+        release()
+        return result.success(null)
+      }
+    }
+    val fmodManager = system
+    if (!initialized || fmodManager == null) {
+      return result.error("FMOD_NOT_INITIALIZED", "Call initialize first", null)
+    }
+    when (call.method) {
       "loadBanks" -> {
         val banks = call.argument<List<String>>("banks")
         if (banks != null) {
@@ -95,17 +160,13 @@ class FmodFlutterPlugin: FlutterPlugin, MethodCallHandler {
         fmodManager.update()
         result.success(null)
       }
-      "release" -> {
-        fmodManager.release()
-        result.success(null)
-      }
       else -> result.notImplemented()
     }
   }
 
   override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
-    fmodManager.release()
+    audio.execute { release() }
   }
 }
 

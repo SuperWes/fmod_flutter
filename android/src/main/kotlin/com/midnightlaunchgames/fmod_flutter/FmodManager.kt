@@ -1,18 +1,21 @@
 package com.midnightlaunchgames.fmod_flutter
 
 import android.content.Context
-import android.content.res.AssetManager
 import android.util.Log
-import android.os.Handler
-import android.os.Looper
 import java.io.IOException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 /**
  * FMOD Manager for Android with JNI integration.
  * 
  * Provides Kotlin API for FMOD Studio, backed by native C++ implementation.
  */
-class FmodManager(private val context: Context) {
+class FmodManager(
+    private val context: Context,
+    private val audio: ScheduledExecutorService,
+) {
     
     companion object {
         private const val TAG = "FmodManager"
@@ -25,14 +28,8 @@ class FmodManager(private val context: Context) {
         }
     }
     
-    private val handler = Handler(Looper.getMainLooper())
-    private val updateRunnable = object : Runnable {
-        override fun run() {
-            nativeUpdate()
-            handler.postDelayed(this, 16) // ~60 FPS
-        }
-    }
-    
+    private var updates: ScheduledFuture<*>? = null
+
     // Native methods
     private external fun nativeInitialize(): Boolean
     private external fun nativeLoadBank(bankData: ByteArray): Boolean
@@ -58,7 +55,7 @@ class FmodManager(private val context: Context) {
         if (success) {
             Log.d(TAG, "FMOD initialized successfully")
             // Start update loop
-            handler.post(updateRunnable)
+            updates = audio.scheduleWithFixedDelay({ nativeUpdate() }, 0, 16, TimeUnit.MILLISECONDS)
         } else {
             Log.e(TAG, "Failed to initialize FMOD")
         }
@@ -90,8 +87,7 @@ class FmodManager(private val context: Context) {
                     Log.d(TAG, "Trying fallback path: $bankPath")
                     assetManager.open(bankPath)
                 }
-                val bankData = inputStream.readBytes()
-                inputStream.close()
+                val bankData = inputStream.use { it.readBytes() }
                 
                 Log.d(TAG, "Loading bank: $flutterAssetPath (${bankData.size} bytes)")
                 
@@ -204,7 +200,8 @@ class FmodManager(private val context: Context) {
      */
     fun release() {
         Log.d(TAG, "Releasing FMOD...")
-        handler.removeCallbacks(updateRunnable)
+        updates?.cancel(false)
+        updates = null
         nativeRelease()
     }
 }

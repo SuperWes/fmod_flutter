@@ -1,6 +1,6 @@
 name: fmod_flutter
 description: A Flutter plugin for FMOD Studio audio engine integration. Play music, sound effects, and use advanced audio features.
-version: 0.1.0
+version: 0.1.1
 homepage: https://github.com/SuperWes/fmod_flutter
 
 environment:
